@@ -71,6 +71,22 @@ body {
   font-weight: 700;
 }
 .mode.on { background: var(--gold); color: #1c1408; }
+.modes { align-items: center; }
+.install-chip {
+  margin-left: auto;
+  background: var(--gold);
+  color: #1c1408;
+  padding: 8px 14px;
+  font-weight: 700;
+}
+#install-steps {
+  margin: 0;
+  padding: 16px 16px 16px 36px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+#install-steps li { margin: 0 0 8px; }
+dialog footer .gold { background: var(--gold); color: #1c1408; font-weight: 700; }
 
 .controls {
   display: grid;

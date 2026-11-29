@@ -377,6 +377,125 @@ function primary() {
   render();
 }
 
+let installPrompt = null;
+
+function deviceKind() {
+  const agent = navigator.userAgent || "";
+  const ios = /iphone|ipad|ipod/i.test(agent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (ios) return "ios";
+  if (/android/i.test(agent)) return "android";
+  if (/mac/i.test(agent)) return "mac";
+  return "windows";
+}
+
+function alreadyInstalled() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+
+function downloadShortcut() {
+  const url = new URL("./", location.href).href;
+  const mac = deviceKind() === "mac";
+  const body = mac
+    ? `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>URL</key><string>${url}</string></dict></plist>`
+    : `[InternetShortcut]\r\nURL=${url}\r\n`;
+  const blob = new Blob([body], { type: "application/octet-stream" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = mac ? "Economics practice.webloc" : "Economics practice.url";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function installCopy() {
+  const kind = deviceKind();
+  if (alreadyInstalled()) {
+    return {
+      hint: "This icon is already on your device.",
+      steps: ["Open it from your home screen or desktop."],
+      action: "",
+    };
+  }
+  if (kind === "ios") {
+    return {
+      hint: "Add it to your iPhone or iPad home screen.",
+      steps: [
+        "Tap the Share button in Safari.",
+        "Scroll down and tap Add to Home Screen.",
+        "Tap Add. The Economics practice icon appears on your home screen.",
+      ],
+      action: "",
+    };
+  }
+  if (kind === "android") {
+    return {
+      hint: "Add it to your phone’s home screen.",
+      steps: installPrompt
+        ? ["Tap Add icon below and confirm."]
+        : [
+          "Tap the browser menu (three dots).",
+          "Tap Add to Home screen or Install app.",
+          "Confirm. The icon appears on your home screen.",
+        ],
+      action: installPrompt ? "Add icon" : "",
+    };
+  }
+  return {
+    hint: kind === "mac"
+      ? "Add an icon on this Mac."
+      : "Add an icon on this computer.",
+    steps: installPrompt
+      ? ["Tap Add icon below. Chrome or Edge will put it on your desktop or Start menu."]
+      : [
+        "Tap Download icon. Your browser saves a shortcut.",
+        "Open Downloads and drag Economics practice onto the desktop.",
+      ],
+    action: installPrompt ? "Add icon" : "Download icon",
+  };
+}
+
+function showInstall() {
+  const copy = installCopy();
+  $("install-hint").textContent = copy.hint;
+  $("install-steps").innerHTML = copy.steps.map((step) => `<li>${escapeText(step)}</li>`).join("");
+  const go = $("install-go");
+  go.hidden = !copy.action;
+  go.textContent = copy.action || "Add icon";
+  $("install-dialog").showModal();
+}
+
+async function runInstall() {
+  if (installPrompt) {
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    $("install-dialog").close();
+    return;
+  }
+  if (deviceKind() === "ios" || (deviceKind() === "android" && !installPrompt)) return;
+  downloadShortcut();
+  $("install-dialog").close();
+}
+
+function setupInstall() {
+  if (alreadyInstalled()) $("install").hidden = true;
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt = event;
+  });
+  window.addEventListener("appinstalled", () => {
+    installPrompt = null;
+    $("install").hidden = true;
+  });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+  $("install").onclick = showInstall;
+  $("install-close").onclick = () => $("install-dialog").close();
+  $("install-go").onclick = () => { runInstall(); };
+}
+
 function bind() {
   document.querySelectorAll(".mode").forEach((button) => {
     button.onclick = () => {
@@ -414,6 +533,7 @@ async function main() {
   const response = await fetch("data.json");
   state.catalog = await response.json();
   migrateWrongBank();
+  setupInstall();
   bind();
   fillTopics();
   reload();

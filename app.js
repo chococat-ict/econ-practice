@@ -9,6 +9,7 @@ const state = {
   reviewing: false,
   pending: null,
   attempts: loadAttempts(),
+  wrongBank: loadWrongBank(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,50 @@ function loadAttempts() {
 
 function saveAttempts() {
   localStorage.setItem("econ-practice", JSON.stringify(state.attempts));
+}
+
+function loadWrongBank() {
+  try {
+    return JSON.parse(localStorage.getItem("econ-practice-wrong") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveWrongBank() {
+  localStorage.setItem("econ-practice-wrong", JSON.stringify(state.wrongBank));
+}
+
+function rememberWrong(question) {
+  const saved = attempt(question);
+  if (question.kind === "mcq") {
+    if (saved.chosen && saved.chosen !== question.answer) {
+      state.wrongBank[question.id] = { chosen: saved.chosen };
+    } else if (saved.chosen === question.answer) {
+      delete state.wrongBank[question.id];
+    }
+  } else if (saved.verdict === "wrong") {
+    state.wrongBank[question.id] = { verdict: "wrong", draft: saved.draft || "" };
+  } else if (saved.verdict === "right") {
+    delete state.wrongBank[question.id];
+  }
+  saveWrongBank();
+}
+
+function migrateWrongBank() {
+  let changed = false;
+  for (const question of state.catalog.questions) {
+    if (state.wrongBank[question.id]) continue;
+    const saved = attempt(question);
+    if (question.kind === "mcq" && saved.chosen && saved.chosen !== question.answer) {
+      state.wrongBank[question.id] = { chosen: saved.chosen };
+      changed = true;
+    } else if (saved.verdict === "wrong") {
+      state.wrongBank[question.id] = { verdict: "wrong", draft: saved.draft || "" };
+      changed = true;
+    }
+  }
+  if (changed) saveWrongBank();
 }
 
 function attempt(question) {
@@ -96,7 +141,7 @@ function buildPool(ids) {
   let pool;
   if (ids) {
     const wanted = new Set(ids);
-    pool = questions().filter((question) => wanted.has(question.id));
+    pool = state.catalog.questions.filter((question) => wanted.has(question.id));
   } else {
     const allowed = selectedTopics();
     pool = questions().filter((question) => {
@@ -126,11 +171,8 @@ function current() {
 }
 
 function wrongQuestions() {
-  return state.pool.filter((question) => {
-    const saved = attempt(question);
-    if (question.kind === "mcq") return saved.chosen && saved.chosen !== question.answer;
-    return saved.verdict === "wrong";
-  });
+  if (!state.catalog) return [];
+  return state.catalog.questions.filter((question) => state.wrongBank[question.id]);
 }
 
 function renderScore() {
@@ -158,6 +200,12 @@ function render() {
   renderScore();
   const question = current();
   const stage = $("stage");
+  if (question && question.kind !== state.mode) {
+    state.mode = question.kind;
+    document.querySelectorAll(".mode").forEach((button) => {
+      button.classList.toggle("on", button.dataset.mode === state.mode);
+    });
+  }
   const tag = state.mode === "lq" ? "LONG" : "MCQ";
   const prefix = state.reviewing ? "REDO · " : "";
   if (!question) {
@@ -171,8 +219,13 @@ function render() {
   const saved = attempt(question);
   const marks = question.marks ? ` · ${question.marks.toUpperCase()}` : "";
   const meta = question.kind === "mcq" ? "SELECT ONE" : `${escapeText(question.source)}${escapeText(marks)}`;
-  let html = `<p class="meta">${meta}</p><article class="paper">${escapeText(question.text)}</article>`;
-  if (question.diagrams && question.diagrams.length) {
+  let html = `<p class="meta">${meta}</p>`;
+  if (question.pageImage) {
+    html += `<div class="figures page"><img src="${escapeText(question.pageImage)}" alt="Question from the original paper"></div>`;
+  } else {
+    html += `<article class="paper">${escapeText(question.text)}</article>`;
+  }
+  if (!question.pageImage && question.diagrams && question.diagrams.length) {
     const pictures = question.diagrams
       .map((src) => `<img src="${escapeText(src)}" alt="Diagram">`)
       .join("");
@@ -237,8 +290,8 @@ function render() {
   }
   const right = $("mark-right");
   const wrong = $("mark-wrong");
-  if (right) right.onclick = () => { patch(question, { verdict: "right" }); render(); };
-  if (wrong) wrong.onclick = () => { patch(question, { verdict: "wrong" }); render(); };
+  if (right) right.onclick = () => { patch(question, { verdict: "right" }); rememberWrong(question); render(); };
+  if (wrong) wrong.onclick = () => { patch(question, { verdict: "wrong" }); rememberWrong(question); render(); };
   const shown = document.querySelector(".verdict") || document.querySelector(".result");
   if (shown) shown.scrollIntoView({ block: "end" });
   else window.scrollTo(0, 0);
@@ -252,10 +305,12 @@ function reload(keepReview) {
 
 function showWrong() {
   const wrong = wrongQuestions();
-  $("wrong-hint").textContent = wrong.length ? `${wrong.length} to redo in this set` : "None in this set yet.";
+  $("wrong-hint").textContent = wrong.length
+    ? `${wrong.length} saved on this device`
+    : "No wrong questions saved yet.";
   $("redo").disabled = !wrong.length;
   $("wrong-list").innerHTML = wrong.map((question) => {
-    const saved = attempt(question);
+    const saved = { ...state.wrongBank[question.id], ...attempt(question) };
     const first = (question.text.split("\n").find((line) => line.trim()) || question.source || "").slice(0, 180);
     const detail = question.kind === "mcq"
       ? `Yours ${saved.chosen}. Solution ${question.answer}.`
@@ -272,7 +327,19 @@ function redo(startId) {
   const wrong = wrongQuestions();
   if (!wrong.length) return;
   const ids = wrong.map((question) => question.id);
-  wrong.forEach(clearAttempt);
+  wrong.forEach((question) => {
+    const saved = attempt(question);
+    if (question.kind === "mcq" && saved.chosen) {
+      state.wrongBank[question.id] = { chosen: saved.chosen };
+    } else if (question.kind !== "mcq") {
+      state.wrongBank[question.id] = {
+        verdict: "wrong",
+        draft: saved.draft || state.wrongBank[question.id]?.draft || "",
+      };
+    }
+    clearAttempt(question);
+  });
+  saveWrongBank();
   state.reviewing = true;
   buildPool(ids);
   if (state.shuffle || isGroup()) shuffle(state.pool);
@@ -296,6 +363,7 @@ function primary() {
     }
     patch(question, { chosen: state.pending });
     state.pending = null;
+    rememberWrong(question);
     render();
     return;
   }
@@ -345,6 +413,7 @@ function bind() {
 async function main() {
   const response = await fetch("data.json");
   state.catalog = await response.json();
+  migrateWrongBank();
   bind();
   fillTopics();
   reload();

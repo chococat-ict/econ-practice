@@ -11,7 +11,18 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
-<body class="paper-light">
+<body>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("econ-practice-paper-theme");
+        var dark = saved === "dark" || ((saved === "system" || !saved) && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.body.classList.add(dark ? "paper-dark" : "paper-light");
+      } catch (e) {
+        document.body.classList.add("paper-light");
+      }
+    })();
+  </script>
   <header class="top">
     <div class="brand">
       <h1>Econ practice <span>Economics</span></h1>
@@ -21,7 +32,7 @@
       <p id="score" class="score">0 correct · 0 answered</p>
       <p id="streak" class="streak">Streak 0 · 0/10 today</p>
       <div class="header-tools">
-        <button type="button" id="paper-theme" class="header-chip" title="Toggle paper light/dark">Theme</button>
+        <button type="button" id="paper-theme" class="header-chip" title="Theme: Auto follows device, or choose Light/Dark">Auto</button>
       </div>
     </div>
   </header>
@@ -29,6 +40,7 @@
   <div class="modes" role="tablist">
     <button type="button" id="mode-mcq" class="mode on" data-mode="mcq">MCQ</button>
     <button type="button" id="mode-lq" class="mode" data-mode="lq">Long</button>
+    <button type="button" id="mode-paper" class="mode" data-mode="paper">PAPER</button>
     <button type="button" id="install" class="install-chip">Add icon</button>
   </div>
 
@@ -49,6 +61,25 @@
       <button type="button" id="saved" class="saved-chip">Saved 0</button>
       <button type="button" id="wrong" class="wrong-chip">Wrong 0</button>
     </div>
+  </section>
+
+  <section id="paper-controls" class="controls paper-controls" hidden>
+    <label>Year
+      <select id="paper-year"></select>
+    </label>
+    <label>Paper
+      <select id="paper-which">
+        <option value="1">Paper 1 · MCQ · 1 hour</option>
+        <option value="2">Paper 2 · Long · 2 hours 30 min</option>
+      </select>
+    </label>
+    <p id="paper-timer" class="paper-timer" aria-live="polite">60:00</p>
+    <p id="paper-status" class="paper-status"></p>
+    <button type="button" id="paper-start" class="paper-chip">Start paper</button>
+    <button type="button" id="paper-pause" class="paper-chip" hidden>Stop timer</button>
+    <button type="button" id="paper-resume" class="paper-chip gold-chip" hidden>Resume timer</button>
+    <button type="button" id="paper-finish" class="paper-chip gold-chip" hidden>Finish paper</button>
+    <button type="button" id="paper-new" class="paper-chip" hidden>New paper</button>
   </section>
 
   <p id="progress" class="progress"></p>

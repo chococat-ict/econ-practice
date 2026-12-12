@@ -97,9 +97,10 @@ function saveBookmarks() {
 function loadPaperTheme() {
   try {
     const value = localStorage.getItem(PAPER_THEME_KEY);
-    return value === "dark" ? "dark" : "light";
+    if (value === "light" || value === "dark" || value === "system") return value;
+    return "system";
   } catch {
-    return "light";
+    return "system";
   }
 }
 
@@ -107,21 +108,51 @@ function savePaperTheme() {
   localStorage.setItem(PAPER_THEME_KEY, state.paperTheme);
 }
 
+function systemPrefersDark() {
+  return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+
+function resolvedPaperTheme() {
+  if (state.paperTheme === "system") return systemPrefersDark() ? "dark" : "light";
+  return state.paperTheme;
+}
+
 function applyPaperTheme() {
-  const dark = state.paperTheme === "dark";
+  const dark = resolvedPaperTheme() === "dark";
   document.body.classList.toggle("paper-dark", dark);
   document.body.classList.toggle("paper-light", !dark);
   const button = $("paper-theme");
-  if (button) button.textContent = dark ? "Dark" : "Light";
+  if (button) {
+    button.textContent = state.paperTheme === "system" ? "Auto" : dark ? "Dark" : "Light";
+    button.title = state.paperTheme === "system"
+      ? "Following device theme · tap to choose Light"
+      : state.paperTheme === "light"
+        ? "Light theme · tap for Dark"
+        : "Dark theme · tap for Auto (device)";
+  }
   const theme = getComputedStyle(document.body).getPropertyValue("--theme").trim() || (dark ? "#1c1e22" : "#f7f1ea");
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", theme);
 }
 
 function togglePaperTheme() {
-  state.paperTheme = state.paperTheme === "dark" ? "light" : "dark";
+  state.paperTheme = state.paperTheme === "system"
+    ? "light"
+    : state.paperTheme === "light"
+      ? "dark"
+      : "system";
   savePaperTheme();
   applyPaperTheme();
+}
+
+function watchSystemTheme() {
+  if (!window.matchMedia) return;
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const onChange = () => {
+    if (state.paperTheme === "system") applyPaperTheme();
+  };
+  if (media.addEventListener) media.addEventListener("change", onChange);
+  else if (media.addListener) media.addListener(onChange);
 }
 
 function bookmarkedQuestions() {
@@ -381,8 +412,7 @@ function clearAttempt(question) {
 }
 
 function inPaperMode() {
-  // By-year PAPER mode is held back from the live site until publish is approved.
-  return false;
+  return state.mode === "paper";
 }
 
 function paperActive() {
@@ -787,6 +817,26 @@ function syncPaperAnswersToPractice() {
   saveAttempts();
 }
 
+function paper1ExpectedCount(year) {
+  // Official HKDSE: 40 MCQs in 2012–2013, 45 from 2014 onwards.
+  const y = Number(year);
+  if (y >= 2014) return 45;
+  if (y >= 2012) return 40;
+  return 45;
+}
+
+function isPaperYearComplete(year) {
+  const p1 = paperPool(year, "1");
+  const expected = paper1ExpectedCount(year);
+  if (p1.length < expected) return false;
+  // No skipped numbers within 1..expected
+  const nums = new Set(p1.map((q) => parseDseRef(q)?.number).filter(Boolean));
+  for (let n = 1; n <= expected; n += 1) {
+    if (!nums.has(n)) return false;
+  }
+  return true;
+}
+
 function fillPaperYears() {
   const select = $("paper-year");
   const previous = state.paperSession?.year || select.value;
@@ -796,14 +846,16 @@ function fillPaperYears() {
     const p1 = paperPool(year, "1").length;
     const p2 = paperPool(year, "2").length;
     if (!p1 && !p2) continue;
-    const label = p1
-      ? `${year} · P1 ${p1}/45${p1 < 45 ? " incomplete" : ""}`
-      : `${year} · P2 only`;
-    select.add(new Option(label, year));
-    if (p1 >= 45) latestComplete = year;
+    // Hide incomplete years from the picker (still resumable if a session is open).
+    if (!isPaperYearComplete(year) && !(state.paperSession && state.paperSession.year === year)) {
+      continue;
+    }
+    select.add(new Option(year, year));
+    if (isPaperYearComplete(year)) latestComplete = year;
   }
   const preferred = previous || latestComplete || (select.options.length ? select.options[select.options.length - 1].value : "");
   if ([...select.options].some((option) => option.value === preferred)) select.value = preferred;
+  else if (select.options.length) select.selectedIndex = select.options.length - 1;
   refreshPaperOptions();
 }
 
@@ -815,7 +867,7 @@ function refreshPaperOptions() {
   const p1 = paperPool(year, "1").length;
   const p2 = paperPool(year, "2").length;
   if (p1) {
-    which.add(new Option(`Paper 1 · MCQ · 1 hour (${p1}/45 Q)`, "1"));
+    which.add(new Option(`Paper 1 · MCQ · 1 hour (${p1} Q)`, "1"));
   }
   if (p2) {
     which.add(new Option(`Paper 2 · Long · 2h 30m (${p2} Q)`, "2"));
@@ -856,7 +908,7 @@ function updatePaperChrome() {
     const year = yearSelect.value;
     const paper = paperSelect.value;
     const count = paperPool(year, paper).length;
-    const expected = paper === "1" ? 45 : null;
+    const expected = paper === "1" ? paper1ExpectedCount(year) : null;
     const limit = PAPER_LIMITS[paper] || PAPER_LIMITS["1"];
     const gapNote = expected && count && count < expected
       ? ` · ${expected - count} question number(s) still missing`
@@ -1669,6 +1721,7 @@ function bind() {
   $("saved-close").onclick = () => $("saved-dialog").close();
   $("saved-practice").onclick = () => practiceBookmarks();
   $("paper-theme").onclick = togglePaperTheme;
+  watchSystemTheme();
   $("report-close").onclick = () => $("report-dialog").close();
   $("report-send").onclick = sendReport;
   document.addEventListener("keydown", handleShortcut);
@@ -1691,7 +1744,6 @@ async function main() {
   const response = await fetch("data.json");
   state.catalog = await response.json();
   migrateWrongBank();
-  // Do not surface by-year PAPER on the site until it is ready to publish.
   if ($("mode-paper") && $("paper-controls")) {
     buildPaperIndex();
     fillPaperYears();

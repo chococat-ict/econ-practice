@@ -50,12 +50,15 @@ body {
   letter-spacing: 0.08em;
   color: var(--gold);
 }
-.brand p, .score, .progress {
+.brand p, .score, .streak, .progress {
   font-family: Consolas, "Cascadia Mono", monospace;
   letter-spacing: 0.04em;
 }
 .brand p { margin: 2px 0 0; color: var(--muted); font-size: 0.72rem; }
-.score { margin: 0; color: var(--gold); font-size: 0.72rem; text-align: right; }
+.score-wrap { text-align: right; }
+.score { margin: 0; color: var(--gold); font-size: 0.72rem; }
+.streak { margin: 4px 0 0; color: var(--muted); font-size: 0.68rem; }
+.streak.hot { color: var(--gold); }
 
 .modes { display: flex; gap: 8px; padding: 12px 16px 0; }
 .mode, button, select {
@@ -128,6 +131,49 @@ select {
   font-family: Consolas, monospace;
   font-weight: 700;
   padding: 10px 12px;
+}
+
+.paper-controls {
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+}
+.paper-controls label:nth-child(2) { grid-column: auto; }
+.paper-timer {
+  margin: 0;
+  grid-column: 1 / -1;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 1.45rem;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+  text-align: center;
+  padding: 8px 0 0;
+}
+.paper-timer.warn { color: #e0b25a; }
+.paper-timer.danger { color: #f0a0a0; }
+.paper-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-family: Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  min-height: 1.1em;
+}
+.paper-chip {
+  background: var(--card);
+  color: var(--ink);
+  padding: 10px 12px;
+  font-family: Consolas, monospace;
+  font-weight: 700;
+}
+.gold-chip { background: var(--gold); color: #1c1408; }
+.paper-controls select:disabled,
+.paper-controls button:disabled {
+  opacity: 0.45;
+}
+.modes .mode:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .progress {
@@ -206,6 +252,50 @@ select {
   width: 100%;
   max-width: 720px;
   max-height: none;
+}
+.figures.broken {
+  color: var(--bad);
+  padding: 12px;
+}
+.report-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0 4px;
+}
+.report-btn {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line) !important;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+}
+.report-btn:hover { color: var(--ink); border-color: var(--gold) !important; }
+.report-body { padding: 14px 16px; display: grid; gap: 12px; }
+.report-body label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-family: Consolas, monospace;
+}
+.report-body select,
+.report-body textarea {
+  width: 100%;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 10px;
+  font: 1rem/1.4 "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.report-target {
+  margin: 0;
+  color: var(--ink);
+  font-family: Consolas, monospace;
+  font-size: 0.78rem;
 }
 .figures p { margin: 0; color: var(--paper-muted); font-size: 0.82rem; }
 .figures a { color: var(--navy); font-weight: 700; }

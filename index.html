@@ -17,16 +17,20 @@
       <h1>Economics <span>// PRACTICE</span></h1>
       <p>HKDSE · MICRO + MACRO</p>
     </div>
-    <p id="score" class="score">0 CORRECT · 0 ANSWERED</p>
+    <div class="score-wrap">
+      <p id="score" class="score">0 CORRECT · 0 ANSWERED</p>
+      <p id="streak" class="streak">STREAK 0 · 0/10 TODAY</p>
+    </div>
   </header>
 
   <div class="modes" role="tablist">
     <button type="button" id="mode-mcq" class="mode on" data-mode="mcq">MCQ</button>
     <button type="button" id="mode-lq" class="mode" data-mode="lq">LONG</button>
+    <button type="button" id="mode-paper" class="mode" data-mode="paper">PAPER</button>
     <button type="button" id="install" class="install-chip">Add icon</button>
   </div>
 
-  <section class="controls">
+  <section id="practice-controls" class="controls">
     <label>Subject
       <select id="subject">
         <option>Both</option>
@@ -39,6 +43,23 @@
     </label>
     <label class="check"><input id="shuffle" type="checkbox"> Shuffle</label>
     <button type="button" id="wrong" class="wrong-chip">Wrong 0</button>
+  </section>
+
+  <section id="paper-controls" class="controls paper-controls" hidden>
+    <label>Year
+      <select id="paper-year"></select>
+    </label>
+    <label>Paper
+      <select id="paper-which">
+        <option value="1">Paper 1 · MCQ · 1 hour</option>
+        <option value="2">Paper 2 · Long · 2 hours 30 min</option>
+      </select>
+    </label>
+    <p id="paper-timer" class="paper-timer" aria-live="polite">60:00</p>
+    <p id="paper-status" class="paper-status"></p>
+    <button type="button" id="paper-start" class="paper-chip">Start paper</button>
+    <button type="button" id="paper-finish" class="paper-chip gold-chip" hidden>Finish paper</button>
+    <button type="button" id="paper-new" class="paper-chip" hidden>New paper</button>
   </section>
 
   <p id="progress" class="progress"></p>
@@ -71,6 +92,32 @@
     <footer>
       <button type="button" id="wrong-close">Close</button>
       <button type="button" id="redo" class="danger">Redo these</button>
+    </footer>
+  </dialog>
+
+  <dialog id="report-dialog">
+    <header>
+      <h2>Report an error</h2>
+      <p>Tell us what is wrong with this question’s diagram or text.</p>
+    </header>
+    <div class="report-body">
+      <p id="report-target" class="report-target"></p>
+      <label>What went wrong?
+        <select id="report-kind">
+          <option value="diagram-missing">Diagram missing or still text</option>
+          <option value="diagram-wrong">Wrong diagram / image error</option>
+          <option value="options">Options look wrong</option>
+          <option value="answer">Answer looks wrong</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label>Details (optional)
+        <textarea id="report-note" rows="3" placeholder="e.g. table shows as lines of text"></textarea>
+      </label>
+    </div>
+    <footer>
+      <button type="button" id="report-close">Close</button>
+      <button type="button" id="report-send" class="gold">Send report</button>
     </footer>
   </dialog>
 

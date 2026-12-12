@@ -1,3 +1,7 @@
+const PAPER_LIMITS = { "1": 60 * 60, "2": 150 * 60 };
+const PAPER_KEY = "econ-practice-paper";
+const DSE_REF = /DSE(20\d{2})\/P([12])\/Q(\d+)/i;
+
 const state = {
   catalog: null,
   mode: "mcq",
@@ -10,6 +14,14 @@ const state = {
   pending: null,
   attempts: loadAttempts(),
   wrongBank: loadWrongBank(),
+  paperIndex: new Map(),
+  paperYears: [],
+  paperSession: loadPaperSession(),
+  paperTimerId: null,
+  paperLastTick: null,
+  streak: loadStreak(),
+  reports: loadReports(),
+  reportTarget: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -36,6 +48,103 @@ function loadWrongBank() {
 
 function saveWrongBank() {
   localStorage.setItem("econ-practice-wrong", JSON.stringify(state.wrongBank));
+}
+
+function loadStreak() {
+  try {
+    return JSON.parse(localStorage.getItem("econ-practice-streak") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveStreak() {
+  localStorage.setItem("econ-practice-streak", JSON.stringify(state.streak));
+}
+
+function loadReports() {
+  try {
+    return JSON.parse(localStorage.getItem("econ-practice-reports") || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function saveReports() {
+  localStorage.setItem("econ-practice-reports", JSON.stringify(state.reports));
+}
+
+function localDateKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function shiftDateKey(key, days) {
+  const [year, month, day] = key.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  return localDateKey(date);
+}
+
+function refreshStreakState() {
+  const today = localDateKey();
+  const streak = state.streak || {};
+  streak.days = streak.days || {};
+  const last = streak.lastQualified || "";
+  if (last && last !== today && last !== shiftDateKey(today, -1)) {
+    streak.count = 0;
+  }
+  state.streak = streak;
+  saveStreak();
+}
+
+function noteAnsweredQuestion(questionId) {
+  refreshStreakState();
+  const today = localDateKey();
+  const streak = state.streak;
+  streak.days[today] = streak.days[today] || {};
+  if (streak.days[today][questionId]) {
+    renderStreak();
+    return;
+  }
+  streak.days[today][questionId] = true;
+  const answeredToday = Object.keys(streak.days[today]).length;
+  if (answeredToday >= 10 && streak.lastQualified !== today) {
+    const yesterday = shiftDateKey(today, -1);
+    streak.count = streak.lastQualified === yesterday ? (streak.count || 0) + 1 : 1;
+    streak.lastQualified = today;
+  }
+  saveStreak();
+  renderStreak();
+}
+
+function renderStreak() {
+  refreshStreakState();
+  const today = localDateKey();
+  const answeredToday = Object.keys(state.streak.days?.[today] || {}).length;
+  const count = state.streak.count || 0;
+  const label = $("streak");
+  if (!label) return;
+  label.textContent = `STREAK ${count} · ${Math.min(answeredToday, 10)}/10 TODAY`;
+  label.classList.toggle("hot", answeredToday >= 10 || count > 0);
+}
+
+function loadPaperSession() {
+  try {
+    return JSON.parse(localStorage.getItem(PAPER_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function savePaperSession() {
+  if (!state.paperSession) {
+    localStorage.removeItem(PAPER_KEY);
+    return;
+  }
+  localStorage.setItem(PAPER_KEY, JSON.stringify(state.paperSession));
 }
 
 function rememberWrong(question) {
@@ -71,10 +180,21 @@ function migrateWrongBank() {
 }
 
 function attempt(question) {
+  if (inPaperMode() && state.paperSession) {
+    return state.paperSession.answers[question.id] || {};
+  }
   return state.attempts[question.id] || {};
 }
 
 function patch(question, fields) {
+  if (inPaperMode() && state.paperSession) {
+    state.paperSession.answers[question.id] = {
+      ...(state.paperSession.answers[question.id] || {}),
+      ...fields,
+    };
+    savePaperSession();
+    return;
+  }
   state.attempts[question.id] = { ...attempt(question), ...fields };
   saveAttempts();
 }
@@ -84,12 +204,81 @@ function clearAttempt(question) {
   saveAttempts();
 }
 
+function inPaperMode() {
+  return state.mode === "paper";
+}
+
+function paperActive() {
+  return Boolean(state.paperSession && !state.paperSession.finished);
+}
+
+function paperReviewing() {
+  return Boolean(state.paperSession && state.paperSession.finished);
+}
+
+function parseDseRef(question) {
+  const blob = `${question.source || ""} ${question.text || ""}`;
+  const match = blob.match(DSE_REF);
+  if (!match) return null;
+  return { year: match[1], paper: match[2], number: Number(match[3]) };
+}
+
+function normalizePaperText(question) {
+  return String(question.text || "").replace(/\s+/g, " ").trim().slice(0, 400);
+}
+
+function partRank(question) {
+  const text = String(question.text || "");
+  const match = text.match(/^\s*\(([a-z])\)/i);
+  if (match) return match[1].toLowerCase().charCodeAt(0) - 97;
+  return 0;
+}
+
+function paperQuestionScore(question) {
+  return (question.solution ? 4 : 0)
+    + (question.pageImage ? 3 : 0)
+    + ((question.diagrams && question.diagrams.length) ? 2 : 0)
+    + (question.pdf ? 1 : 0)
+    + Math.min(String(question.text || "").length, 500) / 500;
+}
+
+function buildPaperIndex() {
+  const buckets = new Map();
+  for (const question of state.catalog.questions) {
+    const ref = parseDseRef(question);
+    if (!ref) continue;
+    const key = `${ref.year}-${ref.paper}`;
+    if (!buckets.has(key)) buckets.set(key, new Map());
+    const byText = buckets.get(key);
+    const norm = normalizePaperText(question);
+    const existing = byText.get(norm);
+    if (!existing || paperQuestionScore(question) > paperQuestionScore(existing.question)) {
+      byText.set(norm, { question, number: ref.number, part: partRank(question) });
+    }
+  }
+  state.paperIndex = new Map();
+  const years = new Set();
+  for (const [key, byText] of buckets) {
+    const [year] = key.split("-");
+    years.add(year);
+    const list = [...byText.values()]
+      .sort((a, b) => a.number - b.number || a.part - b.part)
+      .map((entry) => entry.question);
+    state.paperIndex.set(key, list);
+  }
+  state.paperYears = [...years].sort();
+}
+
+function paperPool(year, paper) {
+  return state.paperIndex.get(`${year}-${paper}`) || [];
+}
+
 function questions() {
   return state.catalog.questions.filter((question) => question.kind === state.mode);
 }
 
 function groups() {
-  return state.catalog.syllabus[state.mode];
+  return state.catalog.syllabus[state.mode === "lq" ? "lq" : "mcq"];
 }
 
 function rankOf(topic) {
@@ -99,6 +288,7 @@ function rankOf(topic) {
 }
 
 function fillTopics() {
+  if (inPaperMode()) return;
   const select = $("topic");
   const available = new Set(
     questions()
@@ -175,9 +365,238 @@ function wrongQuestions() {
   return state.catalog.questions.filter((question) => state.wrongBank[question.id]);
 }
 
+function formatTime(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+  }
+  return `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+}
+
+function syncPaperAnswersToPractice() {
+  const session = state.paperSession;
+  if (!session) return;
+  for (const question of state.pool) {
+    const saved = session.answers[question.id];
+    if (!saved) continue;
+    if (question.kind === "mcq" && saved.chosen) {
+      state.attempts[question.id] = { ...(state.attempts[question.id] || {}), chosen: saved.chosen };
+      rememberWrong(question);
+    } else if (question.kind === "lq") {
+      state.attempts[question.id] = {
+        ...(state.attempts[question.id] || {}),
+        draft: saved.draft || "",
+        revealed: true,
+        verdict: saved.verdict,
+      };
+      if (saved.verdict) rememberWrong(question);
+    }
+  }
+  saveAttempts();
+}
+
+function fillPaperYears() {
+  const select = $("paper-year");
+  const previous = state.paperSession?.year || select.value;
+  select.replaceChildren();
+  for (const year of state.paperYears) {
+    const hasP1 = paperPool(year, "1").length > 0;
+    const hasP2 = paperPool(year, "2").length > 0;
+    if (!hasP1 && !hasP2) continue;
+    select.add(new Option(year, year));
+  }
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  refreshPaperOptions();
+}
+
+function refreshPaperOptions() {
+  const year = $("paper-year").value;
+  const which = $("paper-which");
+  const current = state.paperSession?.paper || which.value || "1";
+  which.replaceChildren();
+  if (paperPool(year, "1").length) {
+    which.add(new Option(`Paper 1 · MCQ · 1 hour (${paperPool(year, "1").length} Q)`, "1"));
+  }
+  if (paperPool(year, "2").length) {
+    which.add(new Option(`Paper 2 · Long · 2h 30m (${paperPool(year, "2").length} Q)`, "2"));
+  }
+  if ([...which.options].some((option) => option.value === current)) which.value = current;
+  else if (which.options.length) which.selectedIndex = 0;
+  updatePaperChrome();
+}
+
+function updatePaperChrome() {
+  const session = state.paperSession;
+  const active = paperActive();
+  const review = paperReviewing();
+  const yearSelect = $("paper-year");
+  const paperSelect = $("paper-which");
+  const start = $("paper-start");
+  const finish = $("paper-finish");
+  const anew = $("paper-new");
+  const status = $("paper-status");
+  const timer = $("paper-timer");
+
+  yearSelect.disabled = active || review;
+  paperSelect.disabled = active || review;
+  start.hidden = active || review;
+  finish.hidden = !active;
+  anew.hidden = !review;
+
+  if (!session) {
+    const year = yearSelect.value;
+    const paper = paperSelect.value;
+    const count = paperPool(year, paper).length;
+    const limit = PAPER_LIMITS[paper] || PAPER_LIMITS["1"];
+    timer.textContent = formatTime(limit);
+    timer.className = "paper-timer";
+    status.textContent = count
+      ? `Ready · ${count} questions · official time ${formatTime(limit)}. Answers stay hidden until you finish.`
+      : "No questions for this paper in the dataset.";
+    start.disabled = !count;
+    return;
+  }
+
+  timer.textContent = formatTime(session.remainingSeconds);
+  timer.className = "paper-timer";
+  if (session.remainingSeconds <= 5 * 60) timer.classList.add("danger");
+  else if (session.remainingSeconds <= 15 * 60) timer.classList.add("warn");
+
+  if (active) {
+    status.textContent = `In progress · DSE ${session.year} Paper ${session.paper} · locked until finished. Timer pauses while this site is closed.`;
+  } else {
+    status.textContent = `Finished · DSE ${session.year} Paper ${session.paper}. Review below, then start a new paper.`;
+  }
+}
+
+function loadPaperPoolFromSession() {
+  const session = state.paperSession;
+  if (!session) {
+    state.pool = [];
+    state.index = 0;
+    return;
+  }
+  state.pool = paperPool(session.year, session.paper);
+  state.index = Math.max(0, Math.min(session.index || 0, Math.max(state.pool.length - 1, 0)));
+  state.pending = null;
+}
+
+function startPaper() {
+  if (paperActive()) return;
+  const year = $("paper-year").value;
+  const paper = $("paper-which").value;
+  const pool = paperPool(year, paper);
+  if (!pool.length) return;
+  state.paperSession = {
+    year,
+    paper,
+    index: 0,
+    remainingSeconds: PAPER_LIMITS[paper],
+    answers: {},
+    finished: false,
+  };
+  savePaperSession();
+  loadPaperPoolFromSession();
+  startPaperTimer();
+  updatePaperChrome();
+  render();
+}
+
+function finishPaper() {
+  if (!state.paperSession || state.paperSession.finished) return;
+  stopPaperTimer();
+  state.paperSession.finished = true;
+  state.paperSession.remainingSeconds = Math.max(0, state.paperSession.remainingSeconds);
+  state.paperSession.index = state.index;
+  savePaperSession();
+  syncPaperAnswersToPractice();
+  updatePaperChrome();
+  render();
+}
+
+function clearPaperSession() {
+  stopPaperTimer();
+  state.paperSession = null;
+  savePaperSession();
+  state.pool = [];
+  state.index = 0;
+  state.pending = null;
+  updatePaperChrome();
+  render();
+}
+
+function stopPaperTimer() {
+  if (state.paperTimerId) {
+    clearInterval(state.paperTimerId);
+    state.paperTimerId = null;
+  }
+  state.paperLastTick = null;
+}
+
+function tickPaperTimer() {
+  if (!paperActive()) {
+    stopPaperTimer();
+    return;
+  }
+  const now = Date.now();
+  if (state.paperLastTick == null) state.paperLastTick = now;
+  const elapsed = Math.floor((now - state.paperLastTick) / 1000);
+  if (elapsed <= 0) return;
+  state.paperLastTick += elapsed * 1000;
+  state.paperSession.remainingSeconds = Math.max(0, state.paperSession.remainingSeconds - elapsed);
+  state.paperSession.index = state.index;
+  savePaperSession();
+  updatePaperChrome();
+  if (state.paperSession.remainingSeconds <= 0) finishPaper();
+}
+
+function startPaperTimer() {
+  stopPaperTimer();
+  if (!paperActive() || document.hidden) return;
+  state.paperLastTick = Date.now();
+  state.paperTimerId = setInterval(tickPaperTimer, 1000);
+}
+
+function pausePaperTimerForHide() {
+  if (!paperActive()) return;
+  tickPaperTimer();
+  stopPaperTimer();
+  savePaperSession();
+}
+
+function resumePaperTimerForShow() {
+  if (!paperActive()) return;
+  startPaperTimer();
+  updatePaperChrome();
+}
+
 function renderScore() {
   const wrong = wrongQuestions();
   $("wrong").textContent = `Wrong ${wrong.length}`;
+  if (inPaperMode()) {
+    if (!state.paperSession) {
+      $("score").textContent = "BY YEAR · PAST PAPER";
+      return;
+    }
+    const answered = state.pool.filter((question) => {
+      const saved = attempt(question);
+      return question.kind === "mcq" ? Boolean(saved.chosen) : Boolean((saved.draft || "").trim());
+    }).length;
+    if (paperReviewing()) {
+      const correct = state.pool.filter((question) => {
+        const saved = attempt(question);
+        if (question.kind === "mcq") return saved.chosen === question.answer;
+        return saved.verdict === "right";
+      }).length;
+      $("score").textContent = `${correct} CORRECT · ${answered} ANSWERED`;
+    } else {
+      $("score").textContent = `${answered} ANSWERED · ${state.pool.length} TOTAL`;
+    }
+    return;
+  }
   if (state.mode === "mcq") {
     const answered = state.pool.filter((question) => attempt(question).chosen);
     const correct = answered.filter((question) => attempt(question).chosen === question.answer).length;
@@ -196,32 +615,60 @@ function escapeText(text) {
     .replaceAll(">", "&gt;");
 }
 
+function setModeButtons() {
+  document.querySelectorAll(".mode").forEach((button) => {
+    button.classList.toggle("on", button.dataset.mode === state.mode);
+  });
+}
+
+function showPracticeControls(show) {
+  $("practice-controls").hidden = !show;
+  $("paper-controls").hidden = show;
+}
+
 function render() {
   renderScore();
   const question = current();
   const stage = $("stage");
-  if (question && question.kind !== state.mode) {
+  const exam = inPaperMode() && paperActive();
+  const review = inPaperMode() && paperReviewing();
+
+  if (inPaperMode()) {
+    updatePaperChrome();
+    if (!state.paperSession) {
+      $("progress").textContent = "CHOOSE A YEAR AND PAPER, THEN START";
+      stage.innerHTML = `<article class="paper">Pick a year and Paper 1 or Paper 2. Questions stay in exam order (no shuffle). Solutions appear only after you finish or the timer reaches zero. An unfinished paper is saved on this device and resumes when you reopen the site; the timer does not run while the site is closed.</article>`;
+      $("action").textContent = "Start paper";
+      $("action").disabled = !$("paper-year").value || !$("paper-which").value || !paperPool($("paper-year").value, $("paper-which").value).length;
+      return;
+    }
+  } else if (question && question.kind !== state.mode) {
     state.mode = question.kind;
-    document.querySelectorAll(".mode").forEach((button) => {
-      button.classList.toggle("on", button.dataset.mode === state.mode);
-    });
+    setModeButtons();
   }
-  const tag = state.mode === "lq" ? "LONG" : "MCQ";
-  const prefix = state.reviewing ? "REDO · " : "";
+
   if (!question) {
-    $("progress").textContent = "NO QUESTIONS IN THIS TOPIC";
-    stage.innerHTML = `<article class="paper">Choose another subject or topic.</article>`;
+    $("progress").textContent = inPaperMode() ? "NO QUESTIONS FOR THIS PAPER" : "NO QUESTIONS IN THIS TOPIC";
+    stage.innerHTML = `<article class="paper">${inPaperMode() ? "Try another year or paper." : "Choose another subject or topic."}</article>`;
     $("action").disabled = true;
     return;
   }
+
+  const tag = question.kind === "lq" ? "LONG" : "MCQ";
+  const prefix = state.reviewing ? "REDO · " : inPaperMode() ? (review ? "REVIEW · " : "PAPER · ") : "";
+  const ref = parseDseRef(question);
+  const refLabel = ref ? `DSE${ref.year}/P${ref.paper}/Q${ref.number}` : question.source || "";
   $("progress").textContent =
-    `${prefix}${tag}  ${String(state.index + 1).padStart(2, "0")} / ${String(state.pool.length).padStart(2, "0")}  ·  ${question.subject.toUpperCase()} · ${question.topic.toUpperCase()}`;
+    `${prefix}${tag}  ${String(state.index + 1).padStart(2, "0")} / ${String(state.pool.length).padStart(2, "0")}  ·  ${refLabel || `${question.subject.toUpperCase()} · ${question.topic.toUpperCase()}`}`;
+
   const saved = attempt(question);
   const marks = question.marks ? ` · ${question.marks.toUpperCase()}` : "";
-  const meta = question.kind === "mcq" ? "SELECT ONE" : `${escapeText(question.source)}${escapeText(marks)}`;
+  const meta = question.kind === "mcq"
+    ? (inPaperMode() ? escapeText(refLabel || "SELECT ONE") : "SELECT ONE")
+    : `${escapeText(question.source || refLabel)}${escapeText(marks)}`;
   let html = `<p class="meta">${meta}</p>`;
   if (question.pageImage) {
-    html += `<div class="figures page"><img src="${escapeText(question.pageImage)}" alt="Question from the original paper"></div>`;
+    html += `<div class="figures page" data-figure="page"><img src="${escapeText(question.pageImage)}" alt="Question from the original paper"></div>`;
   } else {
     html += `<article class="paper">${escapeText(question.text)}</article>`;
   }
@@ -233,67 +680,143 @@ function render() {
       ? ""
       : ` · <a href="${escapeText(question.pdf)}" target="_blank" rel="noopener">Open the original PDF</a>`;
     const caption = question.kind === "lq" ? "" : `<p>Diagram from the original PDF${pdfLink}</p>`;
-    html += `<div class="figures">${pictures}${caption}</div>`;
+    html += `<div class="figures" data-figure="crop">${pictures}${caption}</div>`;
   }
-  const showDiagram = question.hasDiagram || (saved.revealed && question.answerHasDiagram && !question.hasDiagram);
+  const reveal = !exam && (review || !inPaperMode());
+  const showDiagram = !question.pageImage && (question.hasDiagram || (reveal && (saved.revealed || saved.chosen) && question.answerHasDiagram && !question.hasDiagram));
   if (question.kind !== "lq" && showDiagram && question.pdf && !(question.diagrams && question.diagrams.length)) {
     const note = question.hasDiagram
       ? "This question includes a diagram or picture."
       : "The marking scheme includes a diagram.";
-    html += `<aside class="diagram">${note}<br>Search the original PDF for ${escapeText(question.source)}.<br><a href="${escapeText(question.pdf)}" target="_blank" rel="noopener">Open original PDF</a></aside>`;
+    html += `<aside class="diagram">${note}<br>Search the original PDF for ${escapeText(question.source || refLabel)}.<br><a href="${escapeText(question.pdf)}" target="_blank" rel="noopener">Open original PDF</a></aside>`;
   }
+  html += `<div class="report-row"><button type="button" class="report-btn" id="report-error">Report error</button></div>`;
+
   if (question.kind === "mcq") {
-    const locked = Boolean(saved.chosen);
-    const pending = locked ? saved.chosen : state.pending;
+    const locked = Boolean(saved.chosen) && reveal;
+    const pending = saved.chosen || state.pending;
     for (const letter of ["A", "B", "C", "D"]) {
       if (!question.options[letter]) continue;
       let cls = "option";
-      if (locked && letter === question.answer) cls += " right";
-      else if (locked && letter === saved.chosen) cls += " miss";
-      else if (!locked && letter === pending) cls += " picked";
+      if (reveal && saved.chosen && letter === question.answer) cls += " right";
+      else if (reveal && saved.chosen && letter === saved.chosen && saved.chosen !== question.answer) cls += " miss";
+      else if (!reveal && letter === pending) cls += " picked";
+      else if (reveal && !saved.chosen && letter === pending) cls += " picked";
       html += `<button type="button" class="${cls}" data-letter="${letter}"><b>${letter}</b><span>${escapeText(question.options[letter])}</span></button>`;
     }
-    if (locked) {
+    if (reveal && saved.chosen) {
       const yours = `${saved.chosen}. ${question.options[saved.chosen] || ""}`;
       const solution = `${question.answer}. ${question.options[question.answer] || ""}`;
       const ok = saved.chosen === question.answer;
       html += `<section class="result ${ok ? "ok" : "bad"}"><h3>${ok ? "Correct" : "Not quite"}</h3>${
         ok ? "" : `<p>Your answer: ${escapeText(yours)}</p>`
       }<p>Solution: ${escapeText(solution)}</p></section>`;
+    } else if (exam && saved.chosen) {
+      html += `<section class="result"><h3>Answer saved</h3><p>Solutions stay hidden until the paper is finished.</p></section>`;
     }
     const action = $("action");
-    action.textContent = locked ? "Answered" : "Check answer";
-    action.disabled = locked;
+    if (exam) {
+      action.textContent = state.index < state.pool.length - 1 ? "Next question" : "Finish paper";
+      action.disabled = false;
+    } else if (review) {
+      action.textContent = saved.chosen ? "Reviewed" : "No answer";
+      action.disabled = true;
+    } else {
+      action.textContent = locked ? "Answered" : "Check answer";
+      action.disabled = locked;
+    }
   } else {
-    html += `<p class="caption">YOUR ANSWER</p><textarea id="draft" ${saved.revealed ? "disabled" : ""}>${escapeText(saved.draft || "")}</textarea>`;
-    if (saved.revealed) {
+    const draftDisabled = !exam && (review || saved.revealed);
+    html += `<p class="caption">YOUR ANSWER</p><textarea id="draft" ${draftDisabled ? "disabled" : ""}>${escapeText(saved.draft || "")}</textarea>`;
+    if (reveal && (review || saved.revealed)) {
       const tone = saved.verdict === "right" ? "ok" : saved.verdict === "wrong" ? "bad" : "";
       const title = saved.verdict === "right" ? "Marked right" : saved.verdict === "wrong" ? "Marked wrong" : "Marking scheme";
       html += `<section class="scheme ${tone}"><h3>${title}</h3><div class="paper">${escapeText(question.solution || "No marking scheme in the spreadsheet.")}</div></section>`;
       html += `<div class="verdict"><button type="button" class="ok" id="mark-right">I got it right</button><button type="button" class="bad" id="mark-wrong">I got it wrong</button></div>`;
+    } else if (exam) {
+      html += `<section class="result"><h3>Draft saved as you type</h3><p>The marking scheme appears after you finish the paper.</p></section>`;
     }
     const action = $("action");
-    action.textContent = saved.revealed ? "Solution shown" : "Show solution";
-    action.disabled = Boolean(saved.revealed);
+    if (exam) {
+      action.textContent = state.index < state.pool.length - 1 ? "Next question" : "Finish paper";
+      action.disabled = false;
+    } else if (review) {
+      action.textContent = "Solution shown";
+      action.disabled = true;
+    } else {
+      action.textContent = saved.revealed ? "Solution shown" : "Show solution";
+      action.disabled = Boolean(saved.revealed);
+    }
   }
+
   stage.innerHTML = html;
+  stage.querySelectorAll("img").forEach((image) => {
+    image.onerror = () => {
+      const box = image.closest(".figures");
+      if (!box) return;
+      box.classList.add("broken");
+      box.innerHTML = `Image failed to load. Tap Report error, or open the original PDF if available.`;
+    };
+  });
+  const reportButton = $("report-error");
+  if (reportButton) {
+    reportButton.onclick = () => openReport(question);
+  }
   stage.querySelectorAll("[data-letter]").forEach((button) => {
     button.onclick = () => {
-      if (attempt(question).chosen) return;
+      if (exam) {
+        patch(question, { chosen: button.dataset.letter });
+        state.pending = null;
+        state.paperSession.index = state.index;
+        savePaperSession();
+        noteAnsweredQuestion(question.id);
+        render();
+        return;
+      }
+      if (review || attempt(question).chosen) return;
       state.pending = button.dataset.letter;
       render();
     };
   });
   const draft = $("draft");
   if (draft) {
-    draft.oninput = () => patch(question, { draft: draft.value });
+    draft.oninput = () => {
+      patch(question, { draft: draft.value });
+      if (state.paperSession) {
+        state.paperSession.index = state.index;
+        savePaperSession();
+      }
+      if (draft.value.trim()) noteAnsweredQuestion(question.id);
+    };
   }
   const right = $("mark-right");
   const wrong = $("mark-wrong");
-  if (right) right.onclick = () => { patch(question, { verdict: "right" }); rememberWrong(question); render(); };
-  if (wrong) wrong.onclick = () => { patch(question, { verdict: "wrong" }); rememberWrong(question); render(); };
+  if (right) {
+    right.onclick = () => {
+      patch(question, { verdict: "right", revealed: true });
+      if (inPaperMode()) {
+        state.attempts[question.id] = { ...(state.attempts[question.id] || {}), ...attempt(question) };
+        saveAttempts();
+      }
+      rememberWrong(question);
+      noteAnsweredQuestion(question.id);
+      render();
+    };
+  }
+  if (wrong) {
+    wrong.onclick = () => {
+      patch(question, { verdict: "wrong", revealed: true });
+      if (inPaperMode()) {
+        state.attempts[question.id] = { ...(state.attempts[question.id] || {}), ...attempt(question) };
+        saveAttempts();
+      }
+      rememberWrong(question);
+      noteAnsweredQuestion(question.id);
+      render();
+    };
+  }
   const shown = document.querySelector(".verdict") || document.querySelector(".result");
-  if (shown) shown.scrollIntoView({ block: "end" });
+  if (shown && !exam) shown.scrollIntoView({ block: "end" });
   else window.scrollTo(0, 0);
 }
 
@@ -341,6 +864,9 @@ function redo(startId) {
   });
   saveWrongBank();
   state.reviewing = true;
+  state.mode = wrong[0].kind;
+  setModeButtons();
+  showPracticeControls(true);
   buildPool(ids);
   if (state.shuffle || isGroup()) shuffle(state.pool);
   if (startId) {
@@ -352,6 +878,25 @@ function redo(startId) {
 }
 
 function primary() {
+  if (inPaperMode()) {
+    if (!state.paperSession) {
+      startPaper();
+      return;
+    }
+    if (paperActive()) {
+      if (state.index < state.pool.length - 1) {
+        state.index += 1;
+        state.pending = null;
+        state.paperSession.index = state.index;
+        savePaperSession();
+        render();
+      } else {
+        finishPaper();
+      }
+      return;
+    }
+    return;
+  }
   const question = current();
   if (!question) return;
   const saved = attempt(question);
@@ -364,6 +909,7 @@ function primary() {
     patch(question, { chosen: state.pending });
     state.pending = null;
     rememberWrong(question);
+    noteAnsweredQuestion(question.id);
     render();
     return;
   }
@@ -374,7 +920,32 @@ function primary() {
     return;
   }
   patch(question, { draft, revealed: true });
+  noteAnsweredQuestion(question.id);
   render();
+}
+
+function openReport(question) {
+  state.reportTarget = question;
+  $("report-target").textContent = question.id;
+  $("report-kind").value = "diagram-missing";
+  $("report-note").value = "";
+  $("report-dialog").showModal();
+}
+
+function sendReport() {
+  const question = state.reportTarget;
+  if (!question) return;
+  state.reports.push({
+    id: question.id,
+    kind: $("report-kind").value,
+    note: $("report-note").value.trim(),
+    at: new Date().toISOString(),
+    pageImage: question.pageImage || "",
+    topic: question.topic,
+  });
+  saveReports();
+  $("report-dialog").close();
+  $("progress").textContent += " · ERROR REPORTED";
 }
 
 let installPrompt = null;
@@ -496,14 +1067,48 @@ function setupInstall() {
   $("install-go").onclick = () => { runInstall(); };
 }
 
+function enterPaperMode() {
+  state.mode = "paper";
+  state.reviewing = false;
+  state.pending = null;
+  setModeButtons();
+  showPracticeControls(false);
+  stopPaperTimer();
+  if (state.paperSession) {
+    $("paper-year").value = state.paperSession.year;
+    refreshPaperOptions();
+    $("paper-which").value = state.paperSession.paper;
+    loadPaperPoolFromSession();
+    if (paperActive()) startPaperTimer();
+  } else {
+    fillPaperYears();
+    state.pool = [];
+    state.index = 0;
+  }
+  updatePaperChrome();
+  render();
+}
+
+function enterPracticeMode(mode) {
+  stopPaperTimer();
+  if (state.paperSession && !state.paperSession.finished) {
+    state.paperSession.index = state.index;
+    savePaperSession();
+  }
+  state.mode = mode;
+  state.reviewing = false;
+  state.pending = null;
+  setModeButtons();
+  showPracticeControls(true);
+  fillTopics();
+  reload();
+}
+
 function bind() {
   document.querySelectorAll(".mode").forEach((button) => {
     button.onclick = () => {
-      state.mode = button.dataset.mode;
-      state.reviewing = false;
-      document.querySelectorAll(".mode").forEach((item) => item.classList.toggle("on", item === button));
-      fillTopics();
-      reload();
+      if (button.dataset.mode === "paper") enterPaperMode();
+      else enterPracticeMode(button.dataset.mode);
     };
   });
   $("subject").onchange = () => {
@@ -521,22 +1126,73 @@ function bind() {
     state.shuffle = $("shuffle").checked;
     reload();
   };
-  $("prev").onclick = () => { if (state.index > 0) { state.index -= 1; state.pending = null; render(); } };
-  $("next").onclick = () => { if (state.index < state.pool.length - 1) { state.index += 1; state.pending = null; render(); } };
+  $("paper-year").onchange = () => {
+    if (paperActive() || paperReviewing()) {
+      updatePaperChrome();
+      return;
+    }
+    refreshPaperOptions();
+  };
+  $("paper-which").onchange = () => {
+    if (paperActive() || paperReviewing()) {
+      updatePaperChrome();
+      return;
+    }
+    updatePaperChrome();
+  };
+  $("paper-start").onclick = startPaper;
+  $("paper-finish").onclick = finishPaper;
+  $("paper-new").onclick = clearPaperSession;
+  $("prev").onclick = () => {
+    if (state.index > 0) {
+      state.index -= 1;
+      state.pending = null;
+      if (state.paperSession) {
+        state.paperSession.index = state.index;
+        savePaperSession();
+      }
+      render();
+    }
+  };
+  $("next").onclick = () => {
+    if (state.index < state.pool.length - 1) {
+      state.index += 1;
+      state.pending = null;
+      if (state.paperSession) {
+        state.paperSession.index = state.index;
+        savePaperSession();
+      }
+      render();
+    }
+  };
   $("action").onclick = primary;
   $("wrong").onclick = showWrong;
   $("wrong-close").onclick = () => $("wrong-dialog").close();
   $("redo").onclick = () => redo();
+  $("report-close").onclick = () => $("report-dialog").close();
+  $("report-send").onclick = sendReport;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pausePaperTimerForHide();
+    else resumePaperTimerForShow();
+  });
+  window.addEventListener("pagehide", pausePaperTimerForHide);
 }
 
 async function main() {
   const response = await fetch("data.json");
   state.catalog = await response.json();
   migrateWrongBank();
+  buildPaperIndex();
+  fillPaperYears();
   setupInstall();
   bind();
-  fillTopics();
-  reload();
+  renderStreak();
+  if (state.paperSession && !state.paperSession.finished) {
+    enterPaperMode();
+  } else {
+    fillTopics();
+    reload();
+  }
 }
 
 main();

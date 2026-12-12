@@ -41,7 +41,29 @@
       <select id="topic"></select>
     </label>
     <label class="check"><input id="shuffle" type="checkbox"> Shuffle</label>
-    <button type="button" id="wrong" class="wrong-chip">Wrong 0</button>
+    <div class="practice-tools">
+      <button type="button" id="practice-timer" class="timer-chip">Timer</button>
+      <button type="button" id="wrong" class="wrong-chip">Wrong 0</button>
+    </div>
+  </section>
+
+  <section id="paper-controls" class="controls paper-controls" hidden>
+    <label>Year
+      <select id="paper-year"></select>
+    </label>
+    <label>Paper
+      <select id="paper-which">
+        <option value="1">Paper 1 · MCQ · 1 hour</option>
+        <option value="2">Paper 2 · Long · 2 hours 30 min</option>
+      </select>
+    </label>
+    <p id="paper-timer" class="paper-timer" aria-live="polite">60:00</p>
+    <p id="paper-status" class="paper-status"></p>
+    <button type="button" id="paper-start" class="paper-chip">Start paper</button>
+    <button type="button" id="paper-pause" class="paper-chip" hidden>Stop timer</button>
+    <button type="button" id="paper-resume" class="paper-chip gold-chip" hidden>Resume timer</button>
+    <button type="button" id="paper-finish" class="paper-chip gold-chip" hidden>Finish paper</button>
+    <button type="button" id="paper-new" class="paper-chip" hidden>New paper</button>
   </section>
 
   <p id="progress" class="progress"></p>
@@ -62,6 +84,32 @@
     <footer>
       <button type="button" id="install-close">Close</button>
       <button type="button" id="install-go" class="gold">Add icon</button>
+    </footer>
+  </dialog>
+
+  <dialog id="timer-dialog">
+    <header>
+      <h2>Practice timer</h2>
+      <p>Optional countdown for topic practice. Not linked to exam papers.</p>
+    </header>
+    <div class="timer-body">
+      <p id="timer-live" class="timer-live" aria-live="polite">Off</p>
+      <div class="timer-presets" role="group" aria-label="Presets">
+        <button type="button" data-mins="5">5</button>
+        <button type="button" data-mins="10">10</button>
+        <button type="button" data-mins="15">15</button>
+        <button type="button" data-mins="20">20</button>
+        <button type="button" data-mins="30">30</button>
+        <button type="button" data-mins="45">45</button>
+      </div>
+      <label>Custom minutes
+        <input id="timer-mins" type="number" min="1" max="180" value="15" inputmode="numeric">
+      </label>
+    </div>
+    <footer>
+      <button type="button" id="timer-clear">Clear</button>
+      <button type="button" id="timer-close">Close</button>
+      <button type="button" id="timer-toggle" class="gold">Start</button>
     </footer>
   </dialog>
 

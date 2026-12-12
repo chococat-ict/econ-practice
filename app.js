@@ -1,5 +1,6 @@
 const PAPER_LIMITS = { "1": 60 * 60, "2": 150 * 60 };
 const PAPER_KEY = "econ-practice-paper";
+const PRACTICE_TIMER_KEY = "econ-practice-topic-timer";
 const DSE_REF = /DSE(20\d{2})\/P([12])\/Q(\d+)/i;
 
 const state = {
@@ -19,6 +20,9 @@ const state = {
   paperSession: loadPaperSession(),
   paperTimerId: null,
   paperLastTick: null,
+  practiceTimer: loadPracticeTimer(),
+  practiceTimerId: null,
+  practiceLastTick: null,
   streak: loadStreak(),
   reports: loadReports(),
   reportTarget: null,
@@ -377,6 +381,193 @@ function formatTime(totalSeconds) {
   return `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
 }
 
+function loadPracticeTimer() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRACTICE_TIMER_KEY) || "null");
+    if (!raw || typeof raw.remainingSeconds !== "number") return null;
+    return {
+      totalSeconds: Math.max(60, Math.floor(raw.totalSeconds || raw.remainingSeconds)),
+      remainingSeconds: Math.max(0, Math.floor(raw.remainingSeconds)),
+      running: false,
+      done: Boolean(raw.done && raw.remainingSeconds <= 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function savePracticeTimer() {
+  if (!state.practiceTimer) {
+    localStorage.removeItem(PRACTICE_TIMER_KEY);
+    return;
+  }
+  localStorage.setItem(PRACTICE_TIMER_KEY, JSON.stringify({
+    totalSeconds: state.practiceTimer.totalSeconds,
+    remainingSeconds: state.practiceTimer.remainingSeconds,
+    done: state.practiceTimer.done,
+  }));
+}
+
+function stopPracticeTimerTick() {
+  if (state.practiceTimerId) {
+    clearInterval(state.practiceTimerId);
+    state.practiceTimerId = null;
+  }
+  state.practiceLastTick = null;
+}
+
+function practiceTimerTone(seconds) {
+  if (seconds <= 0) return "done";
+  if (seconds <= 60) return "danger";
+  if (seconds <= 5 * 60) return "warn";
+  return "active";
+}
+
+function updatePracticeTimerChrome() {
+  const chip = $("practice-timer");
+  const live = $("timer-live");
+  const toggle = $("timer-toggle");
+  const mins = $("timer-mins");
+  if (!chip || !live || !toggle) return;
+
+  const timer = state.practiceTimer;
+  chip.className = "timer-chip";
+  live.className = "timer-live";
+
+  if (!timer) {
+    chip.textContent = "Timer";
+    live.textContent = "Off";
+    toggle.textContent = "Start";
+    toggle.disabled = !(Number(mins?.value) > 0);
+    document.querySelectorAll(".timer-presets button").forEach((button) => {
+      button.classList.toggle("on", Number(button.dataset.mins) === Number(mins?.value));
+    });
+    return;
+  }
+
+  const label = formatTime(timer.remainingSeconds);
+  const tone = practiceTimerTone(timer.remainingSeconds);
+  chip.classList.add(tone);
+  live.classList.add(timer.running ? "running" : tone);
+  if (timer.done || timer.remainingSeconds <= 0) {
+    chip.textContent = "Done";
+    live.textContent = "Time's up";
+    toggle.textContent = "Restart";
+  } else if (timer.running) {
+    chip.textContent = label;
+    live.textContent = `${label} · running`;
+    toggle.textContent = "Pause";
+  } else {
+    chip.textContent = label;
+    live.textContent = `${label} · paused`;
+    toggle.textContent = "Resume";
+  }
+  mins.value = String(Math.max(1, Math.round(timer.totalSeconds / 60)));
+  document.querySelectorAll(".timer-presets button").forEach((button) => {
+    button.classList.toggle("on", Number(button.dataset.mins) === Number(mins.value));
+  });
+}
+
+function syncPracticeTimerElapsed() {
+  const timer = state.practiceTimer;
+  if (!timer || !timer.running || state.practiceLastTick == null) return false;
+  const now = Date.now();
+  const elapsed = Math.floor((now - state.practiceLastTick) / 1000);
+  if (elapsed <= 0) return false;
+  state.practiceLastTick += elapsed * 1000;
+  timer.remainingSeconds = Math.max(0, timer.remainingSeconds - elapsed);
+  if (timer.remainingSeconds <= 0) {
+    timer.remainingSeconds = 0;
+    timer.running = false;
+    timer.done = true;
+    stopPracticeTimerTick();
+    return true;
+  }
+  return false;
+}
+
+function tickPracticeTimer() {
+  const timer = state.practiceTimer;
+  if (!timer || !timer.running || inPaperMode()) {
+    stopPracticeTimerTick();
+    return;
+  }
+  if (document.hidden) {
+    syncPracticeTimerElapsed();
+    timer.running = false;
+    stopPracticeTimerTick();
+    savePracticeTimer();
+    updatePracticeTimerChrome();
+    return;
+  }
+  const finished = syncPracticeTimerElapsed();
+  savePracticeTimer();
+  updatePracticeTimerChrome();
+  if (finished && !$("timer-dialog").open) $("timer-dialog").showModal();
+}
+
+function startPracticeTimerTick() {
+  stopPracticeTimerTick();
+  if (!state.practiceTimer || !state.practiceTimer.running || inPaperMode() || document.hidden) return;
+  state.practiceLastTick = Date.now();
+  state.practiceTimerId = setInterval(tickPracticeTimer, 1000);
+}
+
+function pausePracticeTimer(keepRemaining = true) {
+  const timer = state.practiceTimer;
+  if (!timer) return;
+  if (timer.running && keepRemaining) syncPracticeTimerElapsed();
+  timer.running = false;
+  stopPracticeTimerTick();
+  savePracticeTimer();
+  updatePracticeTimerChrome();
+}
+
+function setPracticeDurationMinutes(minutes) {
+  const mins = Math.max(1, Math.min(180, Math.floor(Number(minutes) || 0)));
+  if (!mins) return;
+  state.practiceTimer = {
+    totalSeconds: mins * 60,
+    remainingSeconds: mins * 60,
+    running: false,
+    done: false,
+  };
+  stopPracticeTimerTick();
+  savePracticeTimer();
+  updatePracticeTimerChrome();
+}
+
+function clearPracticeTimer() {
+  stopPracticeTimerTick();
+  state.practiceTimer = null;
+  savePracticeTimer();
+  updatePracticeTimerChrome();
+}
+
+function togglePracticeTimer() {
+  if (inPaperMode()) return;
+  let timer = state.practiceTimer;
+  if (!timer || timer.done || timer.remainingSeconds <= 0) {
+    setPracticeDurationMinutes($("timer-mins").value);
+    timer = state.practiceTimer;
+  }
+  if (!timer) return;
+  if (timer.running) {
+    pausePracticeTimer(true);
+    return;
+  }
+  timer.running = true;
+  timer.done = false;
+  savePracticeTimer();
+  startPracticeTimerTick();
+  updatePracticeTimerChrome();
+}
+
+function openPracticeTimerDialog() {
+  updatePracticeTimerChrome();
+  $("timer-dialog").showModal();
+}
+
 function syncPaperAnswersToPractice() {
   const session = state.paperSession;
   if (!session) return;
@@ -429,13 +620,20 @@ function refreshPaperOptions() {
   updatePaperChrome();
 }
 
+function paperTimerPaused() {
+  return Boolean(state.paperSession && state.paperSession.timerPaused);
+}
+
 function updatePaperChrome() {
   const session = state.paperSession;
   const active = paperActive();
   const review = paperReviewing();
+  const paused = paperTimerPaused();
   const yearSelect = $("paper-year");
   const paperSelect = $("paper-which");
   const start = $("paper-start");
+  const pause = $("paper-pause");
+  const resume = $("paper-resume");
   const finish = $("paper-finish");
   const anew = $("paper-new");
   const status = $("paper-status");
@@ -444,6 +642,8 @@ function updatePaperChrome() {
   yearSelect.disabled = active || review;
   paperSelect.disabled = active || review;
   start.hidden = active || review;
+  pause.hidden = !active || paused;
+  resume.hidden = !active || !paused;
   finish.hidden = !active;
   anew.hidden = !review;
 
@@ -451,11 +651,15 @@ function updatePaperChrome() {
     const year = yearSelect.value;
     const paper = paperSelect.value;
     const count = paperPool(year, paper).length;
+    const expected = paper === "1" ? 45 : null;
     const limit = PAPER_LIMITS[paper] || PAPER_LIMITS["1"];
+    const gapNote = expected && count && count < expected
+      ? ` · ${expected - count} question number(s) still missing`
+      : "";
     timer.textContent = formatTime(limit);
     timer.className = "paper-timer";
     status.textContent = count
-      ? `Ready · ${count} questions · official time ${formatTime(limit)}. Answers stay hidden until you finish.`
+      ? `Ready · ${count} questions${gapNote} · official time ${formatTime(limit)}. Answers stay hidden until you finish.`
       : "No questions for this paper in the dataset.";
     start.disabled = !count;
     return;
@@ -463,11 +667,14 @@ function updatePaperChrome() {
 
   timer.textContent = formatTime(session.remainingSeconds);
   timer.className = "paper-timer";
-  if (session.remainingSeconds <= 5 * 60) timer.classList.add("danger");
+  if (paused) timer.classList.add("paused");
+  else if (session.remainingSeconds <= 5 * 60) timer.classList.add("danger");
   else if (session.remainingSeconds <= 15 * 60) timer.classList.add("warn");
 
   if (active) {
-    status.textContent = `In progress · DSE ${session.year} Paper ${session.paper} · locked until finished. Timer pauses while this site is closed.`;
+    status.textContent = paused
+      ? `Paused · DSE ${session.year} Paper ${session.paper} · ${formatTime(session.remainingSeconds)} left saved. Topic practice OK; other years stay locked.`
+      : `In progress · DSE ${session.year} Paper ${session.paper} · other years locked. Stop timer to save remaining time.`;
   } else {
     status.textContent = `Finished · DSE ${session.year} Paper ${session.paper}. Review below, then start a new paper.`;
   }
@@ -487,6 +694,14 @@ function loadPaperPoolFromSession() {
 
 function startPaper() {
   if (paperActive()) return;
+  if (state.paperSession && !state.paperSession.finished) {
+    // Continue the saved paper; never reset remaining time.
+    loadPaperPoolFromSession();
+    if (!state.paperSession.timerPaused) startPaperTimer();
+    updatePaperChrome();
+    render();
+    return;
+  }
   const year = $("paper-year").value;
   const paper = $("paper-which").value;
   const pool = paperPool(year, paper);
@@ -498,12 +713,31 @@ function startPaper() {
     remainingSeconds: PAPER_LIMITS[paper],
     answers: {},
     finished: false,
+    timerPaused: false,
   };
   savePaperSession();
   loadPaperPoolFromSession();
   startPaperTimer();
   updatePaperChrome();
   render();
+}
+
+function pausePaperTimerManual() {
+  if (!paperActive()) return;
+  tickPaperTimer();
+  stopPaperTimer();
+  state.paperSession.timerPaused = true;
+  state.paperSession.index = state.index;
+  savePaperSession();
+  updatePaperChrome();
+}
+
+function resumePaperTimerManual() {
+  if (!paperActive()) return;
+  state.paperSession.timerPaused = false;
+  savePaperSession();
+  startPaperTimer();
+  updatePaperChrome();
 }
 
 function finishPaper() {
@@ -538,7 +772,7 @@ function stopPaperTimer() {
 }
 
 function tickPaperTimer() {
-  if (!paperActive()) {
+  if (!paperActive() || paperTimerPaused()) {
     stopPaperTimer();
     return;
   }
@@ -556,7 +790,7 @@ function tickPaperTimer() {
 
 function startPaperTimer() {
   stopPaperTimer();
-  if (!paperActive() || document.hidden) return;
+  if (!paperActive() || document.hidden || paperTimerPaused()) return;
   state.paperLastTick = Date.now();
   state.paperTimerId = setInterval(tickPaperTimer, 1000);
 }
@@ -565,12 +799,16 @@ function pausePaperTimerForHide() {
   if (!paperActive()) return;
   tickPaperTimer();
   stopPaperTimer();
+  // Quitting the app records remaining time and keeps it paused until Resume.
+  state.paperSession.timerPaused = true;
+  state.paperSession.index = state.index;
   savePaperSession();
+  updatePaperChrome();
 }
 
 function resumePaperTimerForShow() {
   if (!paperActive()) return;
-  startPaperTimer();
+  // Do not auto-restart after reopen; remaining time is kept until Resume.
   updatePaperChrome();
 }
 
@@ -1070,6 +1308,7 @@ function setupInstall() {
 }
 
 function enterPaperMode() {
+  pausePracticeTimer(true);
   state.mode = "paper";
   state.reviewing = false;
   state.pending = null;
@@ -1081,7 +1320,7 @@ function enterPaperMode() {
     refreshPaperOptions();
     $("paper-which").value = state.paperSession.paper;
     loadPaperPoolFromSession();
-    if (paperActive()) startPaperTimer();
+    if (paperActive() && !paperTimerPaused()) startPaperTimer();
   } else {
     fillPaperYears();
     state.pool = [];
@@ -1092,23 +1331,36 @@ function enterPaperMode() {
 }
 
 function enterPracticeMode(mode) {
-  stopPaperTimer();
-  if (state.paperSession && !state.paperSession.finished) {
+  if (mode === "paper") {
+    enterPaperMode();
+    return;
+  }
+  // Topic practice is allowed during an unfinished paper; pause and keep remaining time.
+  if (paperActive()) {
+    tickPaperTimer();
+    stopPaperTimer();
+    state.paperSession.timerPaused = true;
     state.paperSession.index = state.index;
     savePaperSession();
+  } else {
+    stopPaperTimer();
   }
   state.mode = mode;
   state.reviewing = false;
   state.pending = null;
   setModeButtons();
   showPracticeControls(true);
+  updatePracticeTimerChrome();
   fillTopics();
   reload();
 }
 
 function bind() {
   document.querySelectorAll(".mode").forEach((button) => {
-    button.onclick = () => enterPracticeMode(button.dataset.mode);
+    button.onclick = () => {
+      if (button.dataset.mode === "paper") enterPaperMode();
+      else enterPracticeMode(button.dataset.mode);
+    };
   });
   $("subject").onchange = () => {
     state.subject = $("subject").value;
@@ -1125,10 +1377,57 @@ function bind() {
     state.shuffle = $("shuffle").checked;
     reload();
   };
+  $("paper-year").onchange = () => {
+    if (paperActive() || paperReviewing()) {
+      $("paper-year").value = state.paperSession.year;
+      updatePaperChrome();
+      return;
+    }
+    refreshPaperOptions();
+  };
+  $("paper-which").onchange = () => {
+    if (paperActive() || paperReviewing()) {
+      $("paper-which").value = state.paperSession.paper;
+      updatePaperChrome();
+      return;
+    }
+    updatePaperChrome();
+  };
+  $("paper-start").onclick = startPaper;
+  $("paper-pause").onclick = pausePaperTimerManual;
+  $("paper-resume").onclick = resumePaperTimerManual;
+  $("paper-finish").onclick = finishPaper;
+  $("paper-new").onclick = clearPaperSession;
+  $("practice-timer").onclick = openPracticeTimerDialog;
+  $("timer-close").onclick = () => $("timer-dialog").close();
+  $("timer-clear").onclick = () => clearPracticeTimer();
+  $("timer-toggle").onclick = () => togglePracticeTimer();
+  $("timer-mins").onchange = () => {
+    const mins = Number($("timer-mins").value);
+    if (!(mins > 0)) return;
+    if (!state.practiceTimer || !state.practiceTimer.running) setPracticeDurationMinutes(mins);
+    updatePracticeTimerChrome();
+  };
+  document.querySelectorAll(".timer-presets button").forEach((button) => {
+    button.onclick = () => {
+      setPracticeDurationMinutes(button.dataset.mins);
+      if (state.practiceTimer) {
+        state.practiceTimer.running = true;
+        state.practiceTimer.done = false;
+        savePracticeTimer();
+        startPracticeTimerTick();
+        updatePracticeTimerChrome();
+      }
+    };
+  });
   $("prev").onclick = () => {
     if (state.index > 0) {
       state.index -= 1;
       state.pending = null;
+      if (state.paperSession) {
+        state.paperSession.index = state.index;
+        savePaperSession();
+      }
       render();
     }
   };
@@ -1136,6 +1435,10 @@ function bind() {
     if (state.index < state.pool.length - 1) {
       state.index += 1;
       state.pending = null;
+      if (state.paperSession) {
+        state.paperSession.index = state.index;
+        savePaperSession();
+      }
       render();
     }
   };
@@ -1145,17 +1448,38 @@ function bind() {
   $("redo").onclick = () => redo();
   $("report-close").onclick = () => $("report-dialog").close();
   $("report-send").onclick = sendReport;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      pausePaperTimerForHide();
+      pausePracticeTimer(true);
+    } else {
+      resumePaperTimerForShow();
+      updatePracticeTimerChrome();
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    pausePaperTimerForHide();
+    pausePracticeTimer(true);
+  });
 }
 
 async function main() {
   const response = await fetch("data.json");
   state.catalog = await response.json();
   migrateWrongBank();
+  buildPaperIndex();
+  fillPaperYears();
   setupInstall();
   bind();
   renderStreak();
-  fillTopics();
-  reload();
+  // Keep by-year held until PAPER mode is published again.
+  if (state.paperSession && !state.paperSession.finished && $("mode-paper")) {
+    enterPaperMode();
+  } else {
+    fillTopics();
+    updatePracticeTimerChrome();
+    reload();
+  }
 }
 
 main();

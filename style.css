@@ -97,6 +97,7 @@ dialog footer .gold { background: var(--gold); color: #1c1408; font-weight: 700;
   gap: 10px;
   padding: 12px 16px 0;
 }
+.controls[hidden] { display: none !important; }
 .controls label {
   display: flex;
   flex-direction: column;
@@ -131,49 +132,6 @@ select {
   font-family: Consolas, monospace;
   font-weight: 700;
   padding: 10px 12px;
-}
-
-.paper-controls {
-  grid-template-columns: 1fr 1fr;
-  align-items: end;
-}
-.paper-controls label:nth-child(2) { grid-column: auto; }
-.paper-timer {
-  margin: 0;
-  grid-column: 1 / -1;
-  font-family: Consolas, "Cascadia Mono", monospace;
-  font-size: 1.45rem;
-  letter-spacing: 0.08em;
-  color: var(--gold);
-  text-align: center;
-  padding: 8px 0 0;
-}
-.paper-timer.warn { color: #e0b25a; }
-.paper-timer.danger { color: #f0a0a0; }
-.paper-status {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--muted);
-  font-family: Consolas, monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.04em;
-  min-height: 1.1em;
-}
-.paper-chip {
-  background: var(--card);
-  color: var(--ink);
-  padding: 10px 12px;
-  font-family: Consolas, monospace;
-  font-weight: 700;
-}
-.gold-chip { background: var(--gold); color: #1c1408; }
-.paper-controls select:disabled,
-.paper-controls button:disabled {
-  opacity: 0.45;
-}
-.modes .mode:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .progress {

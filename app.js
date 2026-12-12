@@ -205,7 +205,8 @@ function clearAttempt(question) {
 }
 
 function inPaperMode() {
-  return state.mode === "paper";
+  // By-year PAPER mode is held back from the live site until publish is approved.
+  return false;
 }
 
 function paperActive() {
@@ -623,7 +624,8 @@ function setModeButtons() {
 
 function showPracticeControls(show) {
   $("practice-controls").hidden = !show;
-  $("paper-controls").hidden = show;
+  const paper = $("paper-controls");
+  if (paper) paper.hidden = show;
 }
 
 function render() {
@@ -1106,10 +1108,7 @@ function enterPracticeMode(mode) {
 
 function bind() {
   document.querySelectorAll(".mode").forEach((button) => {
-    button.onclick = () => {
-      if (button.dataset.mode === "paper") enterPaperMode();
-      else enterPracticeMode(button.dataset.mode);
-    };
+    button.onclick = () => enterPracticeMode(button.dataset.mode);
   });
   $("subject").onchange = () => {
     state.subject = $("subject").value;
@@ -1126,31 +1125,10 @@ function bind() {
     state.shuffle = $("shuffle").checked;
     reload();
   };
-  $("paper-year").onchange = () => {
-    if (paperActive() || paperReviewing()) {
-      updatePaperChrome();
-      return;
-    }
-    refreshPaperOptions();
-  };
-  $("paper-which").onchange = () => {
-    if (paperActive() || paperReviewing()) {
-      updatePaperChrome();
-      return;
-    }
-    updatePaperChrome();
-  };
-  $("paper-start").onclick = startPaper;
-  $("paper-finish").onclick = finishPaper;
-  $("paper-new").onclick = clearPaperSession;
   $("prev").onclick = () => {
     if (state.index > 0) {
       state.index -= 1;
       state.pending = null;
-      if (state.paperSession) {
-        state.paperSession.index = state.index;
-        savePaperSession();
-      }
       render();
     }
   };
@@ -1158,10 +1136,6 @@ function bind() {
     if (state.index < state.pool.length - 1) {
       state.index += 1;
       state.pending = null;
-      if (state.paperSession) {
-        state.paperSession.index = state.index;
-        savePaperSession();
-      }
       render();
     }
   };
@@ -1171,28 +1145,17 @@ function bind() {
   $("redo").onclick = () => redo();
   $("report-close").onclick = () => $("report-dialog").close();
   $("report-send").onclick = sendReport;
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) pausePaperTimerForHide();
-    else resumePaperTimerForShow();
-  });
-  window.addEventListener("pagehide", pausePaperTimerForHide);
 }
 
 async function main() {
   const response = await fetch("data.json");
   state.catalog = await response.json();
   migrateWrongBank();
-  buildPaperIndex();
-  fillPaperYears();
   setupInstall();
   bind();
   renderStreak();
-  if (state.paperSession && !state.paperSession.finished) {
-    enterPaperMode();
-  } else {
-    fillTopics();
-    reload();
-  }
+  fillTopics();
+  reload();
 }
 
 main();

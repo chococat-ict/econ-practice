@@ -26,7 +26,6 @@
   <div class="modes" role="tablist">
     <button type="button" id="mode-mcq" class="mode on" data-mode="mcq">MCQ</button>
     <button type="button" id="mode-lq" class="mode" data-mode="lq">LONG</button>
-    <button type="button" id="mode-paper" class="mode" data-mode="paper">PAPER</button>
     <button type="button" id="install" class="install-chip">Add icon</button>
   </div>
 
@@ -43,23 +42,6 @@
     </label>
     <label class="check"><input id="shuffle" type="checkbox"> Shuffle</label>
     <button type="button" id="wrong" class="wrong-chip">Wrong 0</button>
-  </section>
-
-  <section id="paper-controls" class="controls paper-controls" hidden>
-    <label>Year
-      <select id="paper-year"></select>
-    </label>
-    <label>Paper
-      <select id="paper-which">
-        <option value="1">Paper 1 · MCQ · 1 hour</option>
-        <option value="2">Paper 2 · Long · 2 hours 30 min</option>
-      </select>
-    </label>
-    <p id="paper-timer" class="paper-timer" aria-live="polite">60:00</p>
-    <p id="paper-status" class="paper-status"></p>
-    <button type="button" id="paper-start" class="paper-chip">Start paper</button>
-    <button type="button" id="paper-finish" class="paper-chip gold-chip" hidden>Finish paper</button>
-    <button type="button" id="paper-new" class="paper-chip" hidden>New paper</button>
   </section>
 
   <p id="progress" class="progress"></p>

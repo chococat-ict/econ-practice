@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0c1822">
+  <meta name="theme-color" content="#f7f1ea">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Econ practice">
   <title>Economics practice</title>
@@ -11,21 +11,24 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="paper-light">
   <header class="top">
     <div class="brand">
-      <h1>Economics <span>// PRACTICE</span></h1>
-      <p>HKDSE · MICRO + MACRO</p>
+      <h1>Econ practice <span>Economics</span></h1>
+      <p>The best luck is every question you’ve practised.</p>
     </div>
     <div class="score-wrap">
-      <p id="score" class="score">0 CORRECT · 0 ANSWERED</p>
-      <p id="streak" class="streak">STREAK 0 · 0/10 TODAY</p>
+      <p id="score" class="score">0 correct · 0 answered</p>
+      <p id="streak" class="streak">Streak 0 · 0/10 today</p>
+      <div class="header-tools">
+        <button type="button" id="paper-theme" class="header-chip" title="Toggle paper light/dark">Theme</button>
+      </div>
     </div>
   </header>
 
   <div class="modes" role="tablist">
     <button type="button" id="mode-mcq" class="mode on" data-mode="mcq">MCQ</button>
-    <button type="button" id="mode-lq" class="mode" data-mode="lq">LONG</button>
+    <button type="button" id="mode-lq" class="mode" data-mode="lq">Long</button>
     <button type="button" id="install" class="install-chip">Add icon</button>
   </div>
 
@@ -43,27 +46,9 @@
     <label class="check"><input id="shuffle" type="checkbox"> Shuffle</label>
     <div class="practice-tools">
       <button type="button" id="practice-timer" class="timer-chip">Timer</button>
+      <button type="button" id="saved" class="saved-chip">Saved 0</button>
       <button type="button" id="wrong" class="wrong-chip">Wrong 0</button>
     </div>
-  </section>
-
-  <section id="paper-controls" class="controls paper-controls" hidden>
-    <label>Year
-      <select id="paper-year"></select>
-    </label>
-    <label>Paper
-      <select id="paper-which">
-        <option value="1">Paper 1 · MCQ · 1 hour</option>
-        <option value="2">Paper 2 · Long · 2 hours 30 min</option>
-      </select>
-    </label>
-    <p id="paper-timer" class="paper-timer" aria-live="polite">60:00</p>
-    <p id="paper-status" class="paper-status"></p>
-    <button type="button" id="paper-start" class="paper-chip">Start paper</button>
-    <button type="button" id="paper-pause" class="paper-chip" hidden>Stop timer</button>
-    <button type="button" id="paper-resume" class="paper-chip gold-chip" hidden>Resume timer</button>
-    <button type="button" id="paper-finish" class="paper-chip gold-chip" hidden>Finish paper</button>
-    <button type="button" id="paper-new" class="paper-chip" hidden>New paper</button>
   </section>
 
   <p id="progress" class="progress"></p>
@@ -120,8 +105,21 @@
     </header>
     <div id="wrong-list"></div>
     <footer>
+      <button type="button" id="wrong-export">Export</button>
       <button type="button" id="wrong-close">Close</button>
       <button type="button" id="redo" class="danger">Redo these</button>
+    </footer>
+  </dialog>
+
+  <dialog id="saved-dialog">
+    <header>
+      <h2>Saved questions</h2>
+      <p id="saved-hint"></p>
+    </header>
+    <div id="saved-list"></div>
+    <footer>
+      <button type="button" id="saved-close">Close</button>
+      <button type="button" id="saved-practice" class="gold">Practice these</button>
     </footer>
   </dialog>
 
